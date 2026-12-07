@@ -11,8 +11,13 @@ namespace Bpcg.Planet;
 public static class Climate
 {
     public const long StreamPrecipNoise = 331;
+    public const long StreamTemperatureNoise = 332;
+    public const long StreamPrecipPatch = 333;
     public const double PrecipNoiseFrequency = 3.0;
     public const int PrecipNoiseOctaves = 5;
+
+    /// <summary>위 노이즈(fbm 5옥타브)의 표준편차. 이 값으로 나누면 설정값이 곧 흔들림의 표준편차가 됩니다.</summary>
+    private const double NoiseStd = 0.16;
 
     /// <summary>칸마다 위도 φ = asin(p̂·axis) [rad] (latitude_rad). 평면 그래프는 latDeg [°] 가 필요합니다.</summary>
     public static double[] LatitudeRad(CellGraph graph, Config cfg, double? latDeg = null)
@@ -54,9 +59,14 @@ public static class Climate
         return o;
     }
 
-    /// <summary>기온 T = T_eq − (T_eq − T_pole)·sin²φ − lapse·max(z, 0) [°C] (surface_temperature). z 가 null 이면 0.</summary>
-    public static double[] SurfaceTemperature(double[] latitude, double[]? z, Config cfg)
+    /// <summary>
+    /// 기온 T = T_eq − (T_eq − T_pole)·sin²φ + ΔT − lapse·max(z, 0) [°C] (surface_temperature). z 가 null 이면 0.
+    /// ΔT 는 곳마다 다른 흔들림(climate.t_noise_c, 없으면 0)입니다. 위도만으로 정하면 바이옴 경계가 위도선을 따라 줄무늬가 됩니다.
+    /// ΔT 는 해수면 위(z &gt; 0)에만 더합니다. 바다는 데워지고 식는 데 오래 걸려 온도가 위도를 거의 그대로 따릅니다.
+    /// </summary>
+    public static double[] SurfaceTemperature(CellGraph graph, double[] latitude, double[]? z, Config cfg, long? seed = null)
     {
+        double[]? anomaly = Anomaly(graph, cfg, "climate.t_noise_c", seed ?? cfg.I("planet.seed"), StreamTemperatureNoise);
         double tEq = cfg.F("climate.t_equator_c");
         double dT = tEq - cfg.F("climate.t_pole_c");
         double lapse = cfg.F("climate.lapse_rate_c_per_m");
@@ -65,12 +75,31 @@ public static class Climate
         {
             double s = Math.Sin(latitude[c]);
             t[c] = tEq - (dT * (s * s));
+            if (anomaly is not null && z is not null && z[c] > 0)
+            {
+                t[c] += anomaly[c];
+            }
             if (z is not null)
             {
                 t[c] -= lapse * Math.Max(z[c], 0.0);
             }
         });
         return t;
+    }
+
+    /// <summary>표준편차가 설정 <paramref name="key"/> 의 값인 칸별 노이즈. 키가 없거나 0 이면 null.</summary>
+    private static double[]? Anomaly(CellGraph graph, Config cfg, string key, long seed, long stream)
+    {
+        double std = cfg.FOr(key, 0.0);
+        if (std == 0.0)
+        {
+            return null;
+        }
+        double[] xi = Noise.Fbm3(
+            Uplift.NoisePoints(graph, cfg.F("planet.radius_m")), Plates.SubSeed(seed, stream),
+            PrecipNoiseOctaves, frequency: PrecipNoiseFrequency);
+        Parallelism.For(0, xi.Length, c => xi[c] *= std / NoiseStd);
+        return xi;
     }
 
     /// <summary>Budyko(1974) 유출 R = P − ET, ET = P·sqrt((PET/P)·tanh(P/PET)·(1 − e^(−PET/P))) [m/yr] (budyko_runoff).</summary>
@@ -130,6 +159,12 @@ public static class Climate
         {
             precip = (double[])band.Clone();
         }
+        // 비가 많은 땅과 적은 땅의 덩어리. 평균 강수는 그대로 두는 로그정규 배수 e^(ξ − σ²/2).
+        if (Anomaly(graph, cfg, "climate.p_patch", s, StreamPrecipPatch) is double[] patch)
+        {
+            double sigma = cfg.F("climate.p_patch");
+            Parallelism.For(0, n, c => precip[c] *= Math.Exp(patch[c] - (0.5 * sigma * sigma)));
+        }
         foreach (double v in precip)
         {
             if (!(v > 0))
@@ -137,7 +172,7 @@ public static class Climate
                 throw new ArgumentException("강수가 0 이하인 칸이 있습니다 (p_base_m_per_yr 를 확인하세요)");
             }
         }
-        double[] temp = SurfaceTemperature(phi, z, cfg);
+        double[] temp = SurfaceTemperature(graph, phi, z, cfg, s);
         double petPer = cfg.F("climate.pet_per_degc_m_per_yr");
         double petBase = cfg.F("climate.pet_base_m_per_yr");
         double[] pet = new double[n];

@@ -418,7 +418,7 @@ public static class Pipeline
         else
         {
             double[] lat = Climate.LatitudeRad(graph, cfg, sphere ? null : latDeg);
-            temp = Climate.SurfaceTemperature(lat, zAir, cfg);
+            temp = Climate.SurfaceTemperature(graph, lat, zAir, cfg);
         }
         sec["climate_final"] = Seconds(t);
 

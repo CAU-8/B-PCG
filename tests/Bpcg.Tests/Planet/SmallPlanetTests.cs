@@ -66,6 +66,24 @@ public sealed class SmallPlanetTests
     }
 
     [Fact]
+    public void 기후_흔들기는_뭍의_기온만_흔들고_바다_기온과_평균_강수는_지킨다()
+    {
+        PlanetState on = Pipeline.GeneratePlanet(Small10(), null);
+        PlanetState off = Pipeline.GeneratePlanet(Small10(("climate.t_noise_c", 0.0), ("climate.p_patch", 0.0)), null);
+        bool[] ocean = on.Fields.Get<bool>("is_ocean");
+        double[] t1 = on.Fields.GetFloat64("temperature_c");
+        double[] t0 = off.Fields.GetFloat64("temperature_c");
+        int[] sea = Enumerable.Range(0, ocean.Length).Where(c => ocean[c]).ToArray();
+        int[] land = Enumerable.Range(0, ocean.Length).Where(c => !ocean[c]).ToArray();
+        Assert.All(sea, c => Assert.Equal(t0[c], t1[c]));
+        double spread = Math.Sqrt(land.Average(c => (t1[c] - t0[c]) * (t1[c] - t0[c])));
+        Assert.InRange(spread, 3.0, 9.0);
+        double rain1 = on.Fields.GetFloat64("precip_m_per_yr").Average();
+        double rain0 = off.Fields.GetFloat64("precip_m_per_yr").Average();
+        Assert.InRange(rain1 / rain0, 0.85, 1.15);
+    }
+
+    [Fact]
     public void 길이_키의_값이_숫자가_아니면_기본값으로_넘어가지_않고_오류를_낸다()
     {
         Config cfg = Config.LoadConfig("small10", "tiny").WithOverrides(
