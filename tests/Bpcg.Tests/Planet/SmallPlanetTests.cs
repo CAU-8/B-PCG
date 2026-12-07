@@ -66,21 +66,31 @@ public sealed class SmallPlanetTests
     }
 
     [Fact]
-    public void 기후_흔들기는_뭍의_기온만_흔들고_바다_기온과_평균_강수는_지킨다()
+    public void 지역_기후는_산_높이와_바다_기온을_지키고_뭍의_비를_평균은_같게_나눈다()
     {
         PlanetState on = Pipeline.GeneratePlanet(Small10(), null);
-        PlanetState off = Pipeline.GeneratePlanet(Small10(("climate.t_noise_c", 0.0), ("climate.p_patch", 0.0)), null);
+        PlanetState off = Pipeline.GeneratePlanet(
+            Small10(("climate.rain_inland_m", 0.0), ("climate.biome_lapse_rate_c_per_m", 0.0065), ("climate.t_noise_c", 0.0), ("climate.rain_wobble_deg", 0.0)), null);
+        Assert.Equal(off.Fields.GetFloat64("z_m"), on.Fields.GetFloat64("z_m"));
         bool[] ocean = on.Fields.Get<bool>("is_ocean");
+        double[] area = on.Graph.Area;
         double[] t1 = on.Fields.GetFloat64("temperature_c");
         double[] t0 = off.Fields.GetFloat64("temperature_c");
+        double[] p1 = on.Fields.GetFloat64("precip_m_per_yr");
+        double[] p0 = off.Fields.GetFloat64("precip_m_per_yr");
         int[] sea = Enumerable.Range(0, ocean.Length).Where(c => ocean[c]).ToArray();
         int[] land = Enumerable.Range(0, ocean.Length).Where(c => !ocean[c]).ToArray();
-        Assert.All(sea, c => Assert.Equal(t0[c], t1[c]));
-        double spread = Math.Sqrt(land.Average(c => (t1[c] - t0[c]) * (t1[c] - t0[c])));
-        Assert.InRange(spread, 3.0, 9.0);
-        double rain1 = on.Fields.GetFloat64("precip_m_per_yr").Average();
-        double rain0 = off.Fields.GetFloat64("precip_m_per_yr").Average();
-        Assert.InRange(rain1 / rain0, 0.85, 1.15);
+        Assert.All(sea, c => Assert.Equal((t0[c], p0[c]), (t1[c], p1[c])));
+        double[] ratio = land.Select(c => p1[c] / p0[c]).ToArray();
+        Assert.True(ratio.Max() > 1.2 && ratio.Min() < 0.7, $"뭍의 비가 곳마다 달라져야 합니다: {ratio.Min():F2}~{ratio.Max():F2}");
+        // 바람의 몫은 넓이 평균이 1 이고 비 띠를 굽이치게 해도 크게 늘거나 줄지 않아야 합니다.
+        double mean = land.Sum(c => area[c] * p1[c] / p0[c]) / land.Sum(c => area[c]);
+        Assert.InRange(mean, 0.85, 1.25);
+        // 칸 번호 약속: 바람을 거슬러 갈 때 CellOf 로 찾는 칸이 그래프의 칸 번호와 같아야 합니다.
+        double[] unit = on.Graph.Unit();
+        int perFace = (int)Math.Round(Math.Sqrt(ocean.Length / 6.0));
+        int same = Enumerable.Range(0, ocean.Length).Count(c => Cubesphere.CellOf(unit[c * 3], unit[(c * 3) + 1], unit[(c * 3) + 2], perFace) == c);
+        Assert.True(same > ocean.Length * 0.95, $"칸 번호가 맞는 칸 {same}/{ocean.Length}");
     }
 
     [Fact]
@@ -197,12 +207,17 @@ public sealed class SmallPlanetTests
     {
         PlanetState small = Pipeline.GeneratePlanet(Small10(), null);
         Assert.InRange(LandFraction(small), 0.2, 0.6);
-        double sinking = SinkingLandFraction(small);
-        Assert.True(sinking < 0.2, $"작은 행성 설정에서 가라앉는 육지 칸이 {sinking:P1} 입니다. 열곡 둘레만 가라앉아 20% 아래여야 합니다.");
+        // 열곡이 기본 깎임보다 빨리 가라앉으면 바닥이 해수면 높이로 평평해져 대륙을 가로지르는 띠가 생기므로, 작은 행성에는 꺼지는 땅이 없습니다.
+        Assert.Equal(0.0, SinkingLandFraction(small));
+
+        // 열곡의 길이 설정은 지구의 침강 속도(−0.1 mm/yr)를 넣어 확인합니다.
+        (string, object) earthRate = ("uplift.rift_subsidence_m_per_yr", -1.0e-4);
+        double sinking = SinkingLandFraction(Pipeline.GeneratePlanet(Small10(earthRate), null));
+        Assert.True(sinking < 0.2, $"작은 행성의 열곡 길이에서 가라앉는 육지 칸이 {sinking:P1} 입니다. 열곡 둘레만 가라앉아 20% 아래여야 합니다.");
 
         // 열곡 길이를 지구 크기(50 km, 30 km)로 두면 행성(둘레 63 km)보다 커서 대륙 전체가 가라앉습니다.
         PlanetState earthSized = Pipeline.GeneratePlanet(
-            Small10(("uplift.rift_max_dist_m", Bpcg.Planet.Uplift.RiftMaxDistM), ("uplift.rift_width_m", Bpcg.Planet.Uplift.RiftWidthM)), null);
+            Small10(earthRate, ("uplift.rift_max_dist_m", Bpcg.Planet.Uplift.RiftMaxDistM), ("uplift.rift_width_m", Bpcg.Planet.Uplift.RiftWidthM)), null);
         double sinkingEarth = SinkingLandFraction(earthSized);
         Assert.True(sinkingEarth > 0.8, $"지구 크기 열곡 길이에서 가라앉는 육지 칸이 {sinkingEarth:P1} 입니다. 대륙 전체가 가라앉아 80% 위여야 합니다.");
     }

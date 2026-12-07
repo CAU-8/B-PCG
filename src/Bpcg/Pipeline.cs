@@ -418,7 +418,14 @@ public static class Pipeline
         else
         {
             double[] lat = Climate.LatitudeRad(graph, cfg, sphere ? null : latDeg);
-            temp = Climate.SurfaceTemperature(graph, lat, zAir, cfg);
+            temp = Climate.SurfaceTemperature(lat, zAir, cfg);
+        }
+        // 바이옴·흙·농사에 쓰는 지역 기후. 강과 산 높이는 위에서 이미 정해져 바뀌지 않습니다.
+        if (sphere && temperatureSeaC is null && Climate.RegionalClimate(graph, cfg, temp, p, zAir, ocean) is { } regional)
+        {
+            (temp, p) = (regional.Temperature, regional.Precip);
+            output["precip_m_per_yr"] = p;
+            output["pet_m_per_yr"] = regional.Pet;
         }
         sec["climate_final"] = Seconds(t);
 
